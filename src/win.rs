@@ -508,10 +508,21 @@ pub fn thumb_unregister(h: isize) {
 }
 
 /// Show the thumbnail in `dest` (client pixels of our window), or hide it with `None`.
-pub fn thumb_update(h: isize, dest: Option<RECT>) {
+/// `src` (pixels of the source window's client area) crops what is shown, so a preview that is
+/// only partly scrolled into view can still be drawn: `dest` is the visible slice and `src` the
+/// matching slice of the game window. `None` shows the whole window.
+pub fn thumb_update(h: isize, dest: Option<RECT>, src: Option<RECT>) {
     let props = match dest {
-        // DWM_TNP_RECTDESTINATION | OPACITY | VISIBLE | SOURCECLIENTAREAONLY
-        Some(d) => DwmThumbProps { flags: 0x1 | 0x4 | 0x8 | 0x10, dest: d, src: RECT::default(), opacity: 255, visible: 1, client_only: 1 },
+        // DWM_TNP_RECTDESTINATION | OPACITY | VISIBLE | SOURCECLIENTAREAONLY (+ RECTSOURCE)
+        Some(d) => {
+            let mut flags = 0x1 | 0x4 | 0x8 | 0x10;
+            let mut s = RECT::default();
+            if let Some(r) = src {
+                flags |= 0x2;
+                s = r;
+            }
+            DwmThumbProps { flags, dest: d, src: s, opacity: 255, visible: 1, client_only: 1 }
+        }
         None => DwmThumbProps { flags: 0x8, dest: RECT::default(), src: RECT::default(), opacity: 255, visible: 0, client_only: 1 },
     };
     unsafe {

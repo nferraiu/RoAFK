@@ -132,6 +132,26 @@ pub fn visuals(light: bool, accent: u8) -> egui::Visuals {
     v
 }
 
+/// Recolour the logo: the green square takes the accent colour (keeping its shading and
+/// anti-aliased edges), while the dark glyph, which has no saturation, is left untouched.
+fn tint_logo(src: &[u8], accent: Color32) -> Vec<u8> {
+    const SRC_V: f32 = 220.0; // brightest channel of the original green (61, 220, 132)
+    let (ar, ag, ab) = (accent.r() as f32, accent.g() as f32, accent.b() as f32);
+    let mut out = src.to_vec();
+    for px in out.chunks_exact_mut(4) {
+        let (r, g, b) = (px[0] as f32, px[1] as f32, px[2] as f32);
+        let mx = r.max(g).max(b);
+        let mn = r.min(g).min(b);
+        let sat = if mx > 0.0 { (mx - mn) / mx } else { 0.0 };
+        let t = ((sat - 0.1) / 0.3).clamp(0.0, 1.0);
+        let k = mx / SRC_V;
+        px[0] = (r + (ar * k - r) * t).clamp(0.0, 255.0) as u8;
+        px[1] = (g + (ag * k - g) * t).clamp(0.0, 255.0) as u8;
+        px[2] = (b + (ab * k - b) * t).clamp(0.0, 255.0) as u8;
+    }
+    out
+}
+
 fn alpha(c: Color32, a: u8) -> Color32 {
     let [r, g, b, _] = c.to_array();
     Color32::from_rgba_unmultiplied(r, g, b, a)
@@ -235,6 +255,9 @@ pub struct App {
     page_since: Instant,
     link_open: Option<u32>,
     logo: TextureHandle,
+    /// Original logo pixels (straight RGBA) so it can be re-tinted when the accent changes.
+    logo_src: Vec<u8>,
+    logo_dim: [usize; 2],
     avatars: HashMap<u64, TextureHandle>,
     thumbs: HashMap<u32, Thumb>,
     /// (pid, window, preview rect, visible clip rect) collected while drawing this frame.
@@ -257,6 +280,14 @@ impl App {
                 sel,
             )
         };
+        let (logo_src, logo_dim) = match image::load_from_memory(include_bytes!("../assets/icon.png")) {
+            Ok(img) => {
+                let rgba = img.to_rgba8();
+                let dim = [rgba.width() as usize, rgba.height() as usize];
+                (rgba.into_raw(), dim)
+            }
+            Err(_) => (Vec::new(), [0, 0]),
+        };
         App {
             sh,
             page,
@@ -274,6 +305,8 @@ impl App {
             page_since: Instant::now() - Duration::from_secs(5), // no animation on first draw
             link_open: None,
             logo,
+            logo_src,
+            logo_dim,
             avatars: HashMap::new(),
             thumbs: HashMap::new(),
             thumb_rects: Vec::new(),
@@ -880,6 +913,11 @@ impl eframe::App for App {
         if self.last_look != Some((light, accent)) {
             ctx.set_visuals(visuals(light, accent));
             self.last_look = Some((light, accent));
+            if !self.logo_src.is_empty() {
+                let px = tint_logo(&self.logo_src, pal().accent);
+                let img = egui::ColorImage::from_rgba_unmultiplied(self.logo_dim, &px);
+                self.logo = ctx.load_texture("logo_tint", img, TextureOptions::LINEAR);
+            }
         }
         GLOW.store(snap.settings.glow.min(100), Ordering::Relaxed);
         let p = pal();
@@ -1475,18 +1513,44 @@ impl App {
                 if let Some((cw, ch)) = win::client_size(hwnd) {
                     t.aspect = (cw as f32 / ch as f32).clamp(0.5, 3.0);
                 }
-                // Only show it while the whole preview is on screen (it floats above the UI).
-                let c = clip.expand(1.0);
-                if settled && c.contains(rect.min) && c.contains(rect.max) {
-                    let d = win::RECT {
-                        left: (rect.min.x * ppp).round() as i32,
-                        top: (rect.min.y * ppp).round() as i32,
-                        right: (rect.max.x * ppp).round() as i32,
-                        bottom: (rect.max.y * ppp).round() as i32,
-                    };
-                    win::thumb_update(t.handle, Some(d));
+                // The thumbnail floats above the UI, so egui can't clip it. Instead show only the
+                // part of the preview that is inside the visible area, and crop the source window
+                // to match. A preview that is half scrolled into view is therefore shown half.
+                let full = win::RECT {
+                    left: (rect.min.x * ppp).round() as i32,
+                    top: (rect.min.y * ppp).round() as i32,
+                    right: (rect.max.x * ppp).round() as i32,
+                    bottom: (rect.max.y * ppp).round() as i32,
+                };
+                let vis = rect.intersect(clip);
+                let (fw, fh) = ((full.right - full.left).max(1), (full.bottom - full.top).max(1));
+                let part = win::RECT {
+                    left: ((vis.min.x * ppp).round() as i32).clamp(full.left, full.right),
+                    top: ((vis.min.y * ppp).round() as i32).clamp(full.top, full.bottom),
+                    right: ((vis.max.x * ppp).round() as i32).clamp(full.left, full.right),
+                    bottom: ((vis.max.y * ppp).round() as i32).clamp(full.top, full.bottom),
+                };
+                let visible = settled && vis.width() > 2.0 && vis.height() > 2.0 && part.right > part.left && part.bottom > part.top;
+                if !visible {
+                    win::thumb_update(t.handle, None, None);
+                } else if part.left == full.left && part.top == full.top && part.right == full.right && part.bottom == full.bottom {
+                    // fully visible: show the whole window
+                    match win::client_size(hwnd) {
+                        Some((cw, ch)) => win::thumb_update(
+                            t.handle,
+                            Some(full),
+                            Some(win::RECT { left: 0, top: 0, right: cw, bottom: ch }),
+                        ),
+                        None => win::thumb_update(t.handle, Some(full), None),
+                    }
+                } else if let Some((cw, ch)) = win::client_size(hwnd) {
+                    // partly visible: crop the source by the same fractions
+                    let sx = |x: i32| (((x - full.left) as f32 / fw as f32) * cw as f32).round() as i32;
+                    let sy = |y: i32| (((y - full.top) as f32 / fh as f32) * ch as f32).round() as i32;
+                    let src = win::RECT { left: sx(part.left), top: sy(part.top), right: sx(part.right), bottom: sy(part.bottom) };
+                    win::thumb_update(t.handle, Some(part), Some(src));
                 } else {
-                    win::thumb_update(t.handle, None);
+                    win::thumb_update(t.handle, None, None);
                 }
             }
         }
@@ -1963,10 +2027,5 @@ fn page_tune(ui: &mut egui::Ui, _s: &Snap, st: &mut Settings) {
         toggle_row(ui, &mut st.no_grass, "No grass", "");
         divider(ui);
         toggle_row(ui, &mut st.pause_lighting, "Pause lighting updates", "");
-    });
-    section_gap(ui);
-
-    card(ui, |ui| {
-        muted(ui, "These use Roblox's own FastFlag settings (ClientAppSettings.json in your Roblox install). They apply to clients started after you change them and are re-written on every launch, because Roblox updates reset that folder. Roblox decides which flags it honours and may ignore any of them after an update. RoAFK only adds and removes its own keys and leaves any others you have alone.");
     });
 }
