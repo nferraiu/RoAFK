@@ -1,6 +1,6 @@
 [package]
 name = "roafk"
-version = "2.1.0"
+version = "2.1.1"
 edition = "2021"
 description = "RoAFK - local-only Roblox account manager and anti-AFK tool for Windows"
 license = "MIT"
