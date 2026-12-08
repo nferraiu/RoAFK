@@ -9,7 +9,7 @@ running clients, and stop Roblox kicking idle ones.
 - **Sign in with Roblox**: no password typed into RoAFK. It shows a short code, you enter
   it on roblox.com and approve. (Pasting a cookie still works under "Advanced".)
 - **Encrypted vault**: sessions are encrypted with Windows DPAPI (tied to your Windows user)
-  and never stored in plain text. Nothing leaves your PC except requests to roblox.com.
+  and never stored in plain text. Nothing leaves your PC except requests to roblox.com and the optional update check on GitHub.
 - **Accounts**: avatars, username, display name and Robux, alias, search, multi-select,
   validate one or all.
 - **Launch anything**: game link, place ID or private-server link, optional job ID. Accounts
@@ -17,7 +17,6 @@ running clients, and stop Roblox kicking idle ones.
 - **Same server by default**: a batch is put in one public server with room for everyone, and
   later launches join the server your running clients are already in. Turn it off any time.
 - **Server browser**: list public servers (players, ping) and pick one.
-- **Multi-instance**: run several Roblox clients side by side.
 - **Live previews**: the Instances page shows each client's window live, three tiles per row,
   with CPU, memory, uptime, and Show / Minimize / Close per client. Windows draws the previews
   itself, so they cost almost no CPU and never make the Roblox windows flash. Every preview box is
@@ -51,7 +50,7 @@ Hotkeys: **F7** overlay, **F8** toggle anti-AFK, **F9** exit.
 
 ## Not implemented (yet)
 
-Master password / Windows Hello, per-client CPU and bandwidth limits, Roblox updater,
+Master password / Windows Hello, per-client CPU and bandwidth limits, Roblox client updater,
 encrypted backups, groups and favourites, share-link resolution, Discord webhooks.
 
 ## Install
@@ -61,6 +60,8 @@ Download `RoAFK.exe` from [Releases](../../releases) and run it. It's a single f
 Needs Windows 10/11 (64-bit). The exe is unsigned, so SmartScreen will warn on first run:
 **More info → Run anyway**. Some antivirus tools may flag it because it stores cookies,
 simulates key presses and holds Roblox's singleton mutex; the full source is here.
+
+To verify your download, compare its SHA-256 hash with `SHA256.txt` on the same release page.
 
 Your data lives in `%LOCALAPPDATA%\RoAFK`.
 
