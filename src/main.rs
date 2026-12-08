@@ -8,6 +8,7 @@ mod overlay;
 mod roblox;
 mod store;
 mod ui;
+mod update;
 mod vault;
 mod win;
 

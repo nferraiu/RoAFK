@@ -15,6 +15,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Check tag matches Cargo.toml version
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}".TrimStart('v')
+          $ver = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          if ($tag -ne $ver) { Write-Error "Tag v$tag does not match Cargo.toml version $ver. Bump the version in Cargo.toml first."; exit 1 }
       - name: Build
         run: cargo build --release
       - name: Package

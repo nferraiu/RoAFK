@@ -5,12 +5,14 @@
 use crate::engine::{self, Arrange, Client, Shared};
 use crate::roblox::{self, Server};
 use crate::store::{data_dir, AccStatus, Account, Settings};
+use crate::update;
 use crate::win;
 use eframe::egui::{
     self, load::SizedTexture, Align, Align2, Color32, CursorIcon, FontId, Layout, Margin, Pos2, Rect, RichText,
     Rounding, Sense, Shape, Stroke, TextureHandle, TextureOptions, Vec2,
 };
 use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 use tray_icon::TrayIcon;
@@ -231,6 +233,18 @@ struct Snap {
     login_status: String,
 }
 
+/// Result of the background update check.
+#[derive(Default)]
+struct UpdateState {
+    info: Option<update::Update>,
+    status: String,
+    busy: bool,
+}
+
+fn lock_update(m: &Mutex<UpdateState>) -> MutexGuard<'_, UpdateState> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// A registered DWM live thumbnail for one client window.
 struct Thumb {
     handle: isize,
@@ -253,6 +267,10 @@ pub struct App {
     /// (light mode, accent index) the egui visuals were last built for.
     last_look: Option<(bool, u8)>,
     page_since: Instant,
+    update: Arc<Mutex<UpdateState>>,
+    last_update_check: Option<Instant>,
+    force_update_check: bool,
+    update_dismissed: bool,
     link_open: Option<u32>,
     logo: TextureHandle,
     /// Original logo pixels (straight RGBA) so it can be re-tinted when the accent changes.
@@ -303,6 +321,10 @@ impl App {
             kill_fired: false,
             last_look: None,
             page_since: Instant::now() - Duration::from_secs(5), // no animation on first draw
+            update: Arc::new(Mutex::new(UpdateState::default())),
+            last_update_check: None,
+            force_update_check: false,
+            update_dismissed: false,
             link_open: None,
             logo,
             logo_src,
@@ -921,6 +943,7 @@ impl eframe::App for App {
         }
         GLOW.store(snap.settings.glow.min(100), Ordering::Relaxed);
         let p = pal();
+        self.poll_updates(ctx, snap.settings.check_updates);
 
         // ---- textures ----
         for (uid, (w, h, rgba)) in new_avatars {
@@ -1000,6 +1023,7 @@ impl eframe::App for App {
                     egui::Frame::none().inner_margin(Margin::symmetric(side, 0.0)).show(ui, |ui| {
                         let max_w = (ui.available_width() - 14.0).max(300.0);
                         ui.set_max_width(max_w);
+                        self.update_banner(ui);
                         match self.page {
                             Page::Accounts => self.page_accounts(ui, &snap),
                             Page::Launch => self.page_launch(ui, &snap, &mut st),
@@ -1035,6 +1059,87 @@ impl eframe::App for App {
         }
 
         ctx.request_repaint_after(Duration::from_millis(500));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Update check (GitHub releases): background thread + banner
+// ---------------------------------------------------------------------------
+impl App {
+    /// Starts a background check on launch, then every 6 hours, or when "Check now" was pressed.
+    fn poll_updates(&mut self, ctx: &egui::Context, enabled: bool) {
+        if !enabled && !self.force_update_check {
+            return;
+        }
+        let due = self.last_update_check.map_or(true, |t| t.elapsed() > Duration::from_secs(6 * 3600));
+        if !due && !self.force_update_check {
+            return;
+        }
+        {
+            let mut u = lock_update(&self.update);
+            if u.busy {
+                return;
+            }
+            u.busy = true;
+            u.status = "Checking...".to_string();
+        }
+        self.force_update_check = false;
+        self.last_update_check = Some(Instant::now());
+        let shared = self.update.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = update::check();
+            {
+                let mut u = lock_update(&shared);
+                u.busy = false;
+                match result {
+                    Ok(Some(up)) => {
+                        u.status = format!("Version {} is available", up.version);
+                        u.info = Some(up);
+                    }
+                    Ok(None) => {
+                        u.info = None;
+                        u.status = "You're up to date".to_string();
+                    }
+                    Err(e) => u.status = format!("Couldn't check for updates ({e})"),
+                }
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    /// Slim banner at the top of every page when a newer release exists.
+    fn update_banner(&mut self, ui: &mut egui::Ui) {
+        if self.update_dismissed {
+            return;
+        }
+        let info = {
+            let u = lock_update(&self.update);
+            u.info.as_ref().map(|i| (i.version.clone(), i.url.clone()))
+        };
+        let Some((version, url)) = info else { return };
+        let p = pal();
+        card_ex(ui, mix(p.card, p.accent, 0.08), Stroke::new(1.0_f32, alpha(p.accent, 140)), |ui| {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(format!("Update available: v{version}")).size(14.5).color(p.txt).strong());
+                    ui.label(
+                        RichText::new(format!("You're on v{}. Download the new version from GitHub.", update::current()))
+                            .size(12.0)
+                            .color(p.muted),
+                    );
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if button_kind(ui, "Dismiss", Kind::Ghost).clicked() {
+                        self.update_dismissed = true;
+                    }
+                    if button(ui, "Download", true).clicked() {
+                        let _ = win::shell_open(&url);
+                    }
+                });
+            });
+        });
+        ui.add_space(14.0);
     }
 }
 
@@ -1862,6 +1967,23 @@ impl App {
             heading(ui, "App");
             ui.add_space(6.0);
             toggle_row(ui, &mut st.hide_to_tray, "Closing the window hides RoAFK to the tray", "");
+            divider(ui);
+            toggle_row(
+                ui,
+                &mut st.check_updates,
+                "Check for updates",
+                "Asks GitHub every few hours whether a newer release exists and shows a banner if so. Nothing else is sent, and nothing is downloaded or installed automatically.",
+            );
+            ui.add_space(8.0);
+            let status = lock_update(&self.update).status.clone();
+            ui.horizontal(|ui| {
+                if button(ui, "Check now", false).clicked() {
+                    self.force_update_check = true;
+                    self.update_dismissed = false;
+                }
+                let line = if status.is_empty() { format!("RoAFK v{}", update::current()) } else { format!("RoAFK v{}  ·  {status}", update::current()) };
+                muted(ui, &line);
+            });
             divider(ui);
             muted(ui, &format!("Data folder: {}", data_dir().display()));
             ui.add_space(6.0);

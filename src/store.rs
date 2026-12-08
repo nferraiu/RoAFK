@@ -80,6 +80,8 @@ pub struct Settings {
     pub overlay: bool,
     /// Show RoAFK as your Discord activity (needs the Discord desktop app).
     pub discord_presence: bool,
+    /// Ask GitHub every few hours whether a newer RoAFK release exists (it only shows a banner).
+    pub check_updates: bool,
     /// Accounts ticked on the Accounts page (kept between sessions).
     pub selected: Vec<String>,
     pub last_page: u8,
@@ -120,6 +122,7 @@ impl Default for Settings {
             auto_tile: false,
             overlay: false,
             discord_presence: true,
+            check_updates: true,
             selected: Vec::new(),
             last_page: 0,
             lowest_graphics: false,

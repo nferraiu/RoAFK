@@ -84,8 +84,8 @@ Settings → multi-instance is on. If the log says another program holds the loc
 (for example another Roblox launcher or multi-instance tool) and restart RoAFK.
 
 **Previews are blank**
-Live previews are drawn by Windows itself and float above the page, so a card only shows its
-preview while it is fully on screen. Minimized windows may show nothing: use Show to restore one.
+Live previews are drawn by Windows itself and float above the page, so a card that is only
+partly scrolled into view shows just the visible part of its preview. Minimized windows may show nothing: use Show to restore one.
 
 
 **Sign-in code doesn't work**
@@ -109,10 +109,16 @@ Requires Windows and [Rust](https://rustup.rs) (MSVC toolchain + Visual Studio C
 Output: `target\release\roafk.exe`. Pushing a tag like `v2.0.0` builds a release on GitHub
 Actions (see `.github/workflows/release.yml`).
 
+## Updates
+
+RoAFK checks GitHub for a newer release when it starts and every few hours after that. If one
+exists, a banner appears with a Download button that opens the release page. Nothing is
+downloaded or installed automatically. Turn it off in Settings → App → Check for updates.
+
 ## Security notes
 
 Treat your cookie like a password: anyone with it controls the account. RoAFK only
-sends it to roblox.com. Because DPAPI ties the vault to your Windows user, the saved
+sends it to roblox.com (the update check talks to GitHub and sends no account data). Because DPAPI ties the vault to your Windows user, the saved
 accounts can't be decrypted on another PC or user; re-add them there.
 
 ## Disclaimer
