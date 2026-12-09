@@ -42,6 +42,12 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
 
+    // Just updated: the previous copy is still shutting down, wait for it before the
+    // single-instance check below, then tidy up the old files a bit later.
+    if std::env::args().any(|a| a == "--updated") {
+        update::wait_for_previous();
+    }
+
     // Single instance: if RoAFK is already running, bring it forward and exit.
     unsafe {
         let name = win::wide("Local\\RoAFK_single_instance");
@@ -51,6 +57,8 @@ fn main() -> eframe::Result<()> {
             return Ok(());
         }
     }
+
+    update::cleanup_later();
 
     let data = store::load();
     let data_multi_on = data.settings.multi_instance;

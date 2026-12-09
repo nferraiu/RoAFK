@@ -113,8 +113,11 @@ Actions (see `.github/workflows/release.yml`).
 ## Updates
 
 RoAFK checks GitHub for a newer release when it starts and every few hours after that. If one
-exists, a banner appears with a Download button that opens the release page. Nothing is
-downloaded or installed automatically. Turn it off in Settings → App → Check for updates.
+exists, a banner appears. **Update now** downloads the new RoAFK.exe, checks it against the
+SHA-256 in the release's `SHA256.txt`, swaps it in and restarts RoAFK. Your accounts and settings
+are kept, and running Roblox clients are not touched. **Release page** opens the download page
+instead, which is also the fallback if RoAFK can't write to its own folder. Nothing is installed
+unless you click. Turn the check off in Settings → App → Check for updates.
 
 ## Security notes
 

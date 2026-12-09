@@ -239,6 +239,12 @@ struct UpdateState {
     info: Option<update::Update>,
     status: String,
     busy: bool,
+    /// An install (download, verify, swap) is running.
+    applying: bool,
+    progress: String,
+    error: String,
+    /// Set once the new exe is in place: the UI thread starts it and quits.
+    restart: Option<std::path::PathBuf>,
 }
 
 fn lock_update(m: &Mutex<UpdateState>) -> MutexGuard<'_, UpdateState> {
@@ -943,6 +949,7 @@ impl eframe::App for App {
         }
         GLOW.store(snap.settings.glow.min(100), Ordering::Relaxed);
         let p = pal();
+        self.restart_if_updated();
         self.poll_updates(ctx, snap.settings.check_updates);
 
         // ---- textures ----
@@ -1108,38 +1115,120 @@ impl App {
         });
     }
 
+    /// Download, verify and install the new version on a background thread.
+    fn start_update(&mut self, ctx: &egui::Context, up: update::Update) {
+        {
+            let mut u = lock_update(&self.update);
+            if u.applying {
+                return;
+            }
+            u.applying = true;
+            u.error.clear();
+            u.progress = "Starting...".to_string();
+        }
+        let shared = self.update.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let (s2, c2) = (shared.clone(), ctx.clone());
+            let report = move |text: &str| {
+                lock_update(&s2).progress = text.to_string();
+                c2.request_repaint();
+            };
+            let result = update::apply(&up, &report);
+            {
+                let mut u = lock_update(&shared);
+                u.applying = false;
+                match result {
+                    Ok(path) => {
+                        u.progress = "Restarting...".to_string();
+                        u.restart = Some(path);
+                    }
+                    Err(e) => {
+                        u.progress.clear();
+                        u.error = e;
+                    }
+                }
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    /// Once an update is installed, start the new copy and quit this one.
+    fn restart_if_updated(&mut self) {
+        let path = lock_update(&self.update).restart.take();
+        if let Some(path) = path {
+            match std::process::Command::new(&path).arg("--updated").spawn() {
+                Ok(_) => std::process::exit(0),
+                Err(e) => {
+                    lock_update(&self.update).error =
+                        format!("Updated, but couldn't restart ({e}). Please reopen RoAFK.");
+                }
+            }
+        }
+    }
+
     /// Slim banner at the top of every page when a newer release exists.
     fn update_banner(&mut self, ui: &mut egui::Ui) {
-        if self.update_dismissed {
+        let (info, applying, progress, error) = {
+            let u = lock_update(&self.update);
+            (u.info.clone(), u.applying, u.progress.clone(), u.error.clone())
+        };
+        let Some(info) = info else { return };
+        if self.update_dismissed && !applying {
             return;
         }
-        let info = {
-            let u = lock_update(&self.update);
-            u.info.as_ref().map(|i| (i.version.clone(), i.url.clone()))
-        };
-        let Some((version, url)) = info else { return };
         let p = pal();
+        let can_install = info.can_install();
+        let ctx = ui.ctx().clone();
+        let mut start = false;
         card_ex(ui, mix(p.card, p.accent, 0.08), Stroke::new(1.0_f32, alpha(p.accent, 140)), |ui| {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
-                    ui.label(RichText::new(format!("Update available: v{version}")).size(14.5).color(p.txt).strong());
-                    ui.label(
-                        RichText::new(format!("You're on v{}. Download the new version from GitHub.", update::current()))
+                    ui.label(RichText::new(format!("Update available: v{}", info.version)).size(14.5).color(p.txt).strong());
+                    if !error.is_empty() {
+                        ui.label(RichText::new(format!("Couldn't update automatically: {error}")).size(12.0).color(p.bad));
+                    } else if applying || !progress.is_empty() {
+                        ui.label(RichText::new(progress.clone()).size(12.0).color(p.accent));
+                    } else if can_install {
+                        ui.label(
+                            RichText::new(format!(
+                                "You're on v{}. Update now downloads it, checks it and restarts RoAFK. Your accounts and settings are kept.",
+                                update::current()
+                            ))
                             .size(12.0)
                             .color(p.muted),
-                    );
+                        );
+                    } else {
+                        ui.label(
+                            RichText::new(format!(
+                                "You're on v{}. Download the new version from GitHub.",
+                                update::current()
+                            ))
+                            .size(12.0)
+                            .color(p.muted),
+                        );
+                    }
                 });
+                if applying {
+                    return;
+                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if can_install && button(ui, "Update now", true).clicked() {
+                        start = true;
+                    }
+                    if button(ui, "Release page", !can_install).clicked() {
+                        let _ = win::shell_open(&info.url);
+                    }
                     if button_kind(ui, "Dismiss", Kind::Ghost).clicked() {
                         self.update_dismissed = true;
-                    }
-                    if button(ui, "Download", true).clicked() {
-                        let _ = win::shell_open(&url);
                     }
                 });
             });
         });
         ui.add_space(14.0);
+        if start {
+            self.start_update(&ctx, info);
+        }
     }
 }
 
@@ -1972,7 +2061,7 @@ impl App {
                 ui,
                 &mut st.check_updates,
                 "Check for updates",
-                "Asks GitHub every few hours whether a newer release exists and shows a banner if so. Nothing else is sent, and nothing is downloaded or installed automatically.",
+                "Asks GitHub every few hours whether a newer release exists and shows a banner if so. Nothing else is sent. Updates only install when you click Update now.",
             );
             ui.add_space(8.0);
             let status = lock_update(&self.update).status.clone();
