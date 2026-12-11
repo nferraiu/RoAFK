@@ -168,11 +168,10 @@ fn signal_keeper_quit() {
 fn spawn_keeper() -> bool {
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
-    let Ok(cur) = std::env::current_exe() else { return false };
-    // Run the helper from its own copy, so rebuilding or updating RoAFK is never blocked by it.
-    let dir = store::data_dir();
-    let copy = dir.join("RoAFK-keeper.exe");
-    let exe = if std::fs::create_dir_all(&dir).is_ok() && std::fs::copy(&cur, &copy).is_ok() { copy } else { cur };
+    // The helper is RoAFK's own exe started with --lock-keeper. (Older versions ran it from a copy
+    // in the data folder; that copy is no longer made, and updates rename the exe out of the way
+    // instead, so a running helper never blocks them.)
+    let Ok(exe) = std::env::current_exe() else { return false };
     let launch = |flags: u32| {
         Command::new(&exe)
             .arg("--lock-keeper")

@@ -31,7 +31,7 @@ running clients, and stop Roblox kicking idle ones.
   settings come back next time. Clients you launched stay linked to their account (and avatar)
   even if you close and reopen RoAFK.
 - **Multi-instance**: run several Roblox clients side by side. A tiny hidden helper process
-  (`RoAFK-keeper.exe`, a copy of RoAFK in `%LOCALAPPDATA%\RoAFK`) holds Roblox's single-instance lock,
+  (RoAFK itself, started with `--lock-keeper`) holds Roblox's single-instance lock,
   so your clients keep running if you close RoAFK. It quits by itself once RoAFK and every client are
   closed. If Roblox was already open before RoAFK first started, launching accounts closes those
   clients once so the helper can take the lock. Nothing is closed just by opening RoAFK.
@@ -58,8 +58,7 @@ encrypted backups, groups and favourites, share-link resolution, Discord webhook
 Download `RoAFK.exe` from [Releases](../../releases) and run it. It's a single file.
 
 Needs Windows 10/11 (64-bit). The exe is unsigned, so SmartScreen will warn on first run:
-**More info → Run anyway**. Some antivirus tools may flag it because it stores cookies,
-simulates key presses and holds Roblox's singleton mutex; the full source is here.
+**More info → Run anyway**. See *Antivirus warnings* below if Windows Security quarantines it.
 
 To verify your download, compare its SHA-256 hash with `SHA256.txt` on the same release page.
 
@@ -118,6 +117,23 @@ SHA-256 in the release's `SHA256.txt`, swaps it in and restarts RoAFK. Your acco
 are kept, and running Roblox clients are not touched. **Release page** opens the download page
 instead, which is also the fallback if RoAFK can't write to its own folder. Nothing is installed
 unless you click. Turn the check off in Settings → App → Check for updates.
+
+## Antivirus warnings
+
+RoAFK is unsigned and does things antivirus heuristics associate with malware, even though it is
+local-only and fully open source here: it stores account cookies (encrypted), simulates key presses,
+runs a hidden helper process, and can replace its own exe when you click *Update now*. Windows
+Defender may therefore flag it as a generic or "machine learning" detection, and every new release
+has a new file hash, so it can happen again.
+
+If it happens:
+1. **Check it's genuine.** Compare the file's SHA-256 with `SHA256.txt` on the release page, or
+   build it yourself (see *Build from source*).
+2. In **Windows Security → Virus & threat protection → Protection history**, open the entry and
+   choose **Restore** / **Allow on device**. Only do this for a file you have verified.
+3. Please also report it so it can be fixed for everyone: open an issue with the detection name
+   shown in Protection history, and submit the file at
+   <https://www.microsoft.com/en-us/wdsi/filesubmission> as a false positive.
 
 ## Security notes
 

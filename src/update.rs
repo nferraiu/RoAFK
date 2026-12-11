@@ -235,6 +235,9 @@ pub fn wait_for_previous() {
 pub fn cleanup_later() {
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_secs(60));
+        // The helper copy that older versions left in the data folder (fails harmlessly while an
+        // old helper is still running from it).
+        let _ = std::fs::remove_file(crate::store::data_dir().join("RoAFK-keeper.exe"));
         if let Ok(exe) = std::env::current_exe() {
             let _ = std::fs::remove_file(sibling(&exe, ".new"));
             for n in 0..6 {

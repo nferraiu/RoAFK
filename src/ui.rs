@@ -2020,7 +2020,7 @@ impl App {
                 ui,
                 &mut st.multi_instance,
                 "Allow multiple Roblox clients (multi-instance)",
-                "Each account gets its own client. A tiny hidden helper (RoAFK-keeper) holds Roblox's single-instance lock, so your clients keep running if you close RoAFK; it quits by itself once RoAFK and every client are closed. If Roblox was already open before RoAFK first started, launching accounts closes those clients once so the helper can take the lock.",
+                "Each account gets its own client. A tiny hidden helper process (RoAFK itself, started with a flag) holds Roblox's single-instance lock, so your clients keep running if you close RoAFK; it quits by itself once RoAFK and every client are closed. If Roblox was already open before RoAFK first started, launching accounts closes those clients once so the helper can take the lock.",
             );
             divider(ui);
             toggle_row(ui, &mut st.same_server, "Put all accounts in the same server", "");
