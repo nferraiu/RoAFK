@@ -181,10 +181,10 @@ fn spawn_keeper() -> bool {
             .creation_flags(flags)
             .spawn()
     };
-    // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP, plus breakaway from any job RoAFK might be in.
-    launch(0x0000_0008 | 0x0000_0200 | 0x0100_0000)
-        .or_else(|_| launch(0x0000_0008 | 0x0000_0200))
-        .is_ok()
+    // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP. A child process outlives its parent on Windows
+    // anyway, so no detach / job-breakaway flags are used: they are not needed and they look like
+    // the process-hiding tricks antivirus behaviour detection watches for.
+    launch(0x0800_0000 | 0x0000_0200).is_ok()
 }
 
 fn ensure_keeper() -> bool {
