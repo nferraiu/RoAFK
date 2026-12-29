@@ -1033,6 +1033,9 @@ pub fn toggle_afk(sh: &Shared) {
 pub fn spawn_afk(sh: Shared) {
     thread::spawn(move || {
         let mut tracker = AfkTracker::new();
+        // When the next check for a quiet moment is due. Kept here, not in `afk_next`, so the ring
+        // and the overlay see "due, waiting" instead of a countdown that keeps restarting.
+        let mut recheck_at: Option<Instant> = None;
         loop {
             sleep(Duration::from_secs(1));
             let (on, interval_min, only_idle, run_now, next) = {
@@ -1043,6 +1046,7 @@ pub fn spawn_afk(sh: Shared) {
             if !on && !run_now {
                 lock(&sh).afk_next = None;
                 tracker.armed_at = Instant::now();
+                recheck_at = None;
                 continue;
             }
             tracker.observe_user();
@@ -1053,6 +1057,9 @@ pub fn spawn_afk(sh: Shared) {
             }
             let mut forced = false;
             if !run_now {
+                if recheck_at.map_or(false, |r| Instant::now() < r) {
+                    continue;
+                }
                 // Pick a polite moment: not while a fullscreen app or presentation is in front,
                 // and only after a lull in your input (a full minute in "only when I'm away"
                 // mode). Unless a client is about to hit Roblox's idle kick: then go now.
@@ -1060,7 +1067,11 @@ pub fn spawn_afk(sh: Shared) {
                 if !forced {
                     let need_idle = if only_idle { 60 } else { 5 };
                     if win::fullscreen_busy() || win::idle_seconds() < need_idle {
-                        lock(&sh).afk_next = Some(Instant::now() + Duration::from_secs(3));
+                        if next.is_none() {
+                            // Mark it as due (now) so the displays can say "waiting".
+                            lock(&sh).afk_next = Some(Instant::now());
+                        }
+                        recheck_at = Some(Instant::now() + Duration::from_secs(3));
                         continue;
                     }
                 }
@@ -1069,6 +1080,7 @@ pub fn spawn_afk(sh: Shared) {
                 log(&sh, "Anti-AFK: a client is close to the idle kick, nudging now");
             }
             nudge(&sh, &mut tracker, interval, run_now);
+            recheck_at = None;
             let mut g = lock(&sh);
             g.afk_run_now = false;
             g.afk_next = Some(Instant::now() + interval);

@@ -2098,13 +2098,18 @@ fn page_afk(ui: &mut egui::Ui, s: &Snap, st: &mut Settings, sh: &Shared) {
             let (frac, big, small, on) = if !s.settings.anti_afk {
                 (0.0_f32, "OFF".to_string(), "anti-AFK is off".to_string(), false)
             } else if let Some(t) = s.afk_next {
-                let secs = t.saturating_duration_since(Instant::now()).as_secs();
-                (
-                    (secs as f32 / interval).clamp(0.0, 1.0),
-                    format!("{:02}:{:02}", secs / 60, secs % 60),
-                    "until next nudge".to_string(),
-                    true,
-                )
+                if Instant::now() >= t {
+                    // due, but holding off for a quiet moment (or the nudge is just starting)
+                    (0.0_f32, "WAIT".to_string(), "for a quiet moment".to_string(), true)
+                } else {
+                    let secs = t.saturating_duration_since(Instant::now()).as_secs();
+                    (
+                        (secs as f32 / interval).clamp(0.0, 1.0),
+                        format!("{:02}:{:02}", secs / 60, secs % 60),
+                        "until next nudge".to_string(),
+                        true,
+                    )
+                }
             } else {
                 (1.0_f32, "...".to_string(), "starting".to_string(), true)
             };

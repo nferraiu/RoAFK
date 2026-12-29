@@ -377,8 +377,16 @@ unsafe fn render(hwnd: isize) {
     let count = (w * h) as usize;
 
     // --- layout (everything scaled by the DPI factor) ---
-    let remaining = match (afk_on, next) {
-        (true, Some(t)) => Some(t.saturating_duration_since(Instant::now()).as_secs()),
+    // None = no timer, Some(None) = due and waiting for a quiet moment, Some(Some(s)) = s seconds left
+    let remaining: Option<Option<u64>> = match (afk_on, next) {
+        (true, Some(t)) => {
+            let now = Instant::now();
+            if now >= t {
+                Some(None)
+            } else {
+                Some(Some(t.saturating_duration_since(now).as_secs()))
+            }
+        }
         _ => None,
     };
     let show_bar = remaining.is_some();
@@ -395,7 +403,8 @@ unsafe fn render(hwnd: isize) {
         cv.fill(c3(p.sidebar));
         cv.halo(dot_cx, cy, 11.0 * sc, dot_col, 0.35);
         cv.circle(dot_cx, cy, 4.5 * sc, dot_col, 1.0);
-        if let Some(secs) = remaining {
+        if let Some(rem) = remaining {
+            let secs = rem.unwrap_or(0); // waiting: empty bar
             let x0 = 16.0 * sc;
             let x1 = w as f32 - 16.0 * sc;
             let y0 = h as f32 - 10.0 * sc;
@@ -426,8 +435,11 @@ unsafe fn render(hwnd: isize) {
     let clients_txt = format!("{clients} client{plural}");
     let mut right = w - (18.0 * sc).round() as i32;
     let mut sep: Option<f32> = None;
-    if let Some(secs) = remaining {
-        let afk_txt = format!("AFK {:02}:{:02}", secs / 60, secs % 60);
+    if let Some(rem) = remaining {
+        let afk_txt = match rem {
+            Some(secs) => format!("AFK {:02}:{:02}", secs / 60, secs % 60),
+            None => "AFK waiting".to_string(),
+        };
         let aw = measure(mem, &afk_txt);
         draw_text(mem, &afk_txt, right - aw - 4, right, text_bottom, rgb(c3(p.accent)), RIGHT);
         right -= aw;
