@@ -119,6 +119,8 @@ extern "system" {
         dir: *const u16,
         show: i32,
     ) -> isize;
+    /// QUERY_USER_NOTIFICATION_STATE of the current user (S_OK = 0 on success).
+    pub fn SHQueryUserNotificationState(state: *mut i32) -> i32;
 }
 
 #[link(name = "kernel32")]
@@ -267,6 +269,30 @@ pub fn shell_open(target: &str) -> Result<(), String> {
     }
 }
 
+/// True while a fullscreen app (game, video), a Direct3D fullscreen game or presentation mode is
+/// in front: Windows' own "don't disturb me now" signal. Locked screens and Focus Assist are
+/// deliberately not counted.
+pub fn fullscreen_busy() -> bool {
+    let mut state: i32 = 0;
+    let hr = unsafe { SHQueryUserNotificationState(&mut state) };
+    // 2 = QUNS_BUSY, 3 = QUNS_RUNNING_D3D_FULL_SCREEN, 4 = QUNS_PRESENTATION_MODE
+    hr >= 0 && matches!(state, 2 | 3 | 4)
+}
+
+/// Process id of the Roblox client in front right now, if the foreground window is one.
+pub fn foreground_roblox_pid() -> Option<u32> {
+    let h = unsafe { GetForegroundWindow() };
+    if h == 0 {
+        return None;
+    }
+    let pid = pid_of(h);
+    if pid != 0 && process_name_of_pid(pid).map_or(false, |n| n.eq_ignore_ascii_case(ROBLOX_EXE)) {
+        Some(pid)
+    } else {
+        None
+    }
+}
+
 pub fn idle_seconds() -> u64 {
     unsafe {
         let mut li = LASTINPUTINFO { cb: std::mem::size_of::<LASTINPUTINFO>() as u32, time: 0 };
@@ -339,7 +365,7 @@ pub fn activate(hwnd: HWND) -> bool {
                 keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
                 SetForegroundWindow(hwnd);
             }
-            sleep(Duration::from_millis(50));
+            sleep(Duration::from_millis(10));
         }
         is_foreground(hwnd)
     }

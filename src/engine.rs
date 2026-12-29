@@ -910,20 +910,112 @@ pub fn spawn_monitor(sh: Shared) {
 // ---------------------------------------------------------------------------
 // Anti-AFK
 // ---------------------------------------------------------------------------
-fn nudge(sh: &Shared) {
+/// Roblox disconnects a client after 20 idle minutes. We never let one get past this.
+const AFK_LIMIT: Duration = Duration::from_secs(18 * 60 + 30);
+/// How long a brand-new, untracked client may wait for a polite moment before we insist.
+const AFK_FIRST_GRACE: Duration = Duration::from_secs(4 * 60);
+
+/// Remembers, per client, when its idle timer was last reset: by one of our nudges, or by you
+/// playing it. That lets a pass skip clients you have just been using.
+struct AfkTracker {
+    touched: HashMap<u32, Instant>,
+    armed_at: Instant,
+}
+
+impl AfkTracker {
+    fn new() -> Self {
+        AfkTracker { touched: HashMap::new(), armed_at: Instant::now() }
+    }
+
+    /// How long this client has probably been idle. A client we have no record of is assumed to
+    /// have been idle since it started (at most the limit), so it gets nudged on the first pass.
+    fn age(&self, pid: u32) -> Duration {
+        if let Some(t) = self.touched.get(&pid) {
+            return t.elapsed();
+        }
+        let uptime = win::proc_metrics(pid).map(|m| m.2).unwrap_or(u64::MAX / 4);
+        Duration::from_secs(uptime).min(AFK_LIMIT)
+    }
+
+    fn track_at(&mut self, pid: u32, age: Duration) {
+        let when = Instant::now().checked_sub(age).unwrap_or_else(Instant::now);
+        self.touched.insert(pid, when);
+    }
+
+    /// Called every second. While you are actively using a Roblox client, that client's idle
+    /// timer is being reset by you, so it needs no nudge.
+    fn observe_user(&mut self) {
+        if win::idle_seconds() >= 2 {
+            return;
+        }
+        if let Some(pid) = win::foreground_roblox_pid() {
+            self.touched.insert(pid, Instant::now());
+        }
+    }
+
+    /// True when a client is close enough to the idle kick that waiting for a quiet moment is no
+    /// longer an option.
+    fn must_nudge_now(&self) -> bool {
+        win::roblox_windows().into_iter().any(|(_, pid)| {
+            let known = self.touched.contains_key(&pid);
+            (known || self.armed_at.elapsed() >= AFK_FIRST_GRACE) && self.age(pid) >= AFK_LIMIT
+        })
+    }
+}
+
+/// How long to hold each key and pause between them. The defaults are short; with a low FPS cap
+/// (Fine-tune page) they are stretched so Roblox still gets at least ~2 frames to see the key.
+fn key_timing(sh: &Shared) -> (u64, u64, Duration) {
+    let (cap_on, cap) = {
+        let g = lock(sh);
+        (g.data.settings.fps_cap_enabled, g.data.settings.fps_cap.max(1))
+    };
+    let frame_ms: u64 = if cap_on { 1000 / (cap as u64) } else { 0 };
+    let floor = frame_ms * 5 / 2;
+    let f13 = 80u64.max(floor).min(400);
+    let space = 100u64.max(floor).min(400);
+    let gap = 40u64.max(frame_ms).min(200);
+    (f13, space, Duration::from_millis(gap))
+}
+
+/// One pass over the Roblox clients. With `all` set (the Run now button) every client is
+/// nudged; otherwise clients you used recently are skipped.
+fn nudge(sh: &Shared, tracker: &mut AfkTracker, interval: Duration, all: bool) {
+    let started = Instant::now();
     let previous = unsafe { win::GetForegroundWindow() };
     let wins = win::roblox_windows();
-    log(sh, format!("Anti-AFK: nudging {} client(s)", wins.len()));
-    for (hwnd, _) in wins {
+    // forget clients that have closed
+    tracker.touched.retain(|pid, _| wins.iter().any(|(_, p)| p == pid));
+    let (f13_ms, space_ms, gap) = key_timing(sh);
+    let mut nudged = 0usize;
+    let mut skipped = 0usize;
+    for (hwnd, pid) in wins {
+        let age = tracker.age(pid);
+        // If it would still be safe at the next pass, leave this client alone.
+        if !all && age + interval < AFK_LIMIT {
+            tracker.track_at(pid, age);
+            skipped += 1;
+            continue;
+        }
         if unsafe { win::IsWindow(hwnd) } == 0 || !win::activate(hwnd) {
             continue;
         }
-        win::tap_key(win::VK_F13, 80);
-        sleep(Duration::from_millis(300));
-        win::tap_key(win::VK_SPACE, 120);
+        win::tap_key(win::VK_F13, f13_ms);
+        sleep(gap);
+        win::tap_key(win::VK_SPACE, space_ms);
+        tracker.touched.insert(pid, Instant::now());
+        nudged += 1;
     }
-    if previous != 0 && unsafe { win::IsWindow(previous) } != 0 {
+    if nudged > 0 && previous != 0 && unsafe { win::IsWindow(previous) } != 0 {
         win::activate(previous);
+    }
+    if nudged > 0 || skipped > 0 {
+        let took = started.elapsed().as_secs_f32();
+        if skipped > 0 {
+            log(sh, format!("Anti-AFK: nudged {nudged} client(s) in {took:.1} s, skipped {skipped} you used recently"));
+        } else {
+            log(sh, format!("Anti-AFK: nudged {nudged} client(s) in {took:.1} s"));
+        }
     }
 }
 
@@ -939,30 +1031,48 @@ pub fn toggle_afk(sh: &Shared) {
 }
 
 pub fn spawn_afk(sh: Shared) {
-    thread::spawn(move || loop {
-        sleep(Duration::from_secs(1));
-        let (on, interval, only_idle, run_now, next) = {
-            let g = lock(&sh);
-            let s = &g.data.settings;
-            (s.anti_afk, s.afk_interval_min.max(1), s.afk_only_idle, g.afk_run_now, g.afk_next)
-        };
-        if !on && !run_now {
-            lock(&sh).afk_next = None;
-            continue;
+    thread::spawn(move || {
+        let mut tracker = AfkTracker::new();
+        loop {
+            sleep(Duration::from_secs(1));
+            let (on, interval_min, only_idle, run_now, next) = {
+                let g = lock(&sh);
+                let s = &g.data.settings;
+                (s.anti_afk, s.afk_interval_min.max(1), s.afk_only_idle, g.afk_run_now, g.afk_next)
+            };
+            if !on && !run_now {
+                lock(&sh).afk_next = None;
+                tracker.armed_at = Instant::now();
+                continue;
+            }
+            tracker.observe_user();
+            let interval = Duration::from_secs(interval_min * 60);
+            let due = run_now || next.map_or(true, |t| Instant::now() >= t);
+            if !due {
+                continue;
+            }
+            let mut forced = false;
+            if !run_now {
+                // Pick a polite moment: not while a fullscreen app or presentation is in front,
+                // and only after a lull in your input (a full minute in "only when I'm away"
+                // mode). Unless a client is about to hit Roblox's idle kick: then go now.
+                forced = tracker.must_nudge_now();
+                if !forced {
+                    let need_idle = if only_idle { 60 } else { 5 };
+                    if win::fullscreen_busy() || win::idle_seconds() < need_idle {
+                        lock(&sh).afk_next = Some(Instant::now() + Duration::from_secs(3));
+                        continue;
+                    }
+                }
+            }
+            if forced {
+                log(&sh, "Anti-AFK: a client is close to the idle kick, nudging now");
+            }
+            nudge(&sh, &mut tracker, interval, run_now);
+            let mut g = lock(&sh);
+            g.afk_run_now = false;
+            g.afk_next = Some(Instant::now() + interval);
         }
-        let due = run_now || next.map_or(true, |t| Instant::now() >= t);
-        if !due {
-            continue;
-        }
-        if !run_now && only_idle && win::idle_seconds() < 60 {
-            // you're at the PC: check again shortly instead of stealing focus
-            lock(&sh).afk_next = Some(Instant::now() + Duration::from_secs(10));
-            continue;
-        }
-        nudge(&sh);
-        let mut g = lock(&sh);
-        g.afk_run_now = false;
-        g.afk_next = Some(Instant::now() + Duration::from_secs(interval * 60));
     });
 }
 
