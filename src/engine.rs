@@ -1136,13 +1136,13 @@ pub fn arrange(sh: &Shared, mode: Arrange) {
         Arrange::Tile => win::tile(&hw),
         Arrange::Stack => win::stack(&hw),
         Arrange::MinimizeAll => hw.iter().for_each(|h| win::minimize(*h)),
-        Arrange::RestoreAll => hw.iter().for_each(|h| win::restore(*h)),
+        Arrange::RestoreAll => win::bring_all_to_front(&hw),
     }
     let what = match mode {
         Arrange::Tile => "Tiled",
         Arrange::Stack => "Stacked",
         Arrange::MinimizeAll => "Minimized",
-        Arrange::RestoreAll => "Restored",
+        Arrange::RestoreAll => "Restored and raised",
     };
     log(sh, format!("{what} {} window(s)", hw.len()));
 }

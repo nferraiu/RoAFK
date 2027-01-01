@@ -464,6 +464,23 @@ pub fn restore(h: HWND) {
     }
 }
 
+/// Un-minimize every window and raise them all above other windows, without moving or resizing
+/// them. They are raised in the given order, so the last one ends up frontmost.
+pub fn bring_all_to_front(hwnds: &[HWND]) {
+    for h in hwnds {
+        unsafe {
+            ShowWindow(*h, SW_RESTORE);
+        }
+    }
+    for h in hwnds {
+        unsafe {
+            // HWND_TOP, keeping position and size, not stealing focus again, making sure it is shown
+            // (SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_SHOWWINDOW)
+            SetWindowPos(*h, 0, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0040);
+        }
+    }
+}
+
 pub fn restore_and_activate(h: HWND) {
     restore(h);
     activate(h);
