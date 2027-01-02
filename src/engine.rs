@@ -1136,7 +1136,19 @@ pub fn arrange(sh: &Shared, mode: Arrange) {
         Arrange::Tile => win::tile(&hw),
         Arrange::Stack => win::stack(&hw),
         Arrange::MinimizeAll => hw.iter().for_each(|h| win::minimize(*h)),
-        Arrange::RestoreAll => win::bring_all_to_front(&hw),
+        Arrange::RestoreAll => {
+            // Taking the foreground window by window can take a moment, so keep the UI responsive.
+            let sh2 = sh.clone();
+            thread::spawn(move || {
+                let (_ok, failed) = win::bring_all_to_front(&hw);
+                if failed == 0 {
+                    log(&sh2, format!("Restored and raised {} window(s)", hw.len()));
+                } else {
+                    log(&sh2, format!("Raised {} window(s); {failed} would not come forward", hw.len() - failed));
+                }
+            });
+            return;
+        }
     }
     let what = match mode {
         Arrange::Tile => "Tiled",

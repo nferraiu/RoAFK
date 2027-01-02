@@ -464,21 +464,28 @@ pub fn restore(h: HWND) {
     }
 }
 
-/// Un-minimize every window and raise them all above other windows, without moving or resizing
-/// them. They are raised in the given order, so the last one ends up frontmost.
-pub fn bring_all_to_front(hwnds: &[HWND]) {
+/// Bring every window to the front, keeping each one's position and size. Each window is
+/// properly activated in turn (restoring it first if minimized): Windows only lets another
+/// process's window rise above whatever is in front, such as a fullscreen browser, once that
+/// window has taken the foreground. They go in the given order, so the last one ends frontmost.
+/// Returns (brought forward, could not be).
+pub fn bring_all_to_front(hwnds: &[HWND]) -> (usize, usize) {
+    let mut ok = 0;
+    let mut failed = 0;
     for h in hwnds {
-        unsafe {
-            ShowWindow(*h, SW_RESTORE);
+        if activate(*h) {
+            ok += 1;
+        } else {
+            // last resort: restore it and raise it without activating
+            unsafe {
+                ShowWindow(*h, SW_RESTORE);
+                // SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_SHOWWINDOW
+                SetWindowPos(*h, 0, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0040);
+            }
+            failed += 1;
         }
     }
-    for h in hwnds {
-        unsafe {
-            // HWND_TOP, keeping position and size, not stealing focus again, making sure it is shown
-            // (SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_SHOWWINDOW)
-            SetWindowPos(*h, 0, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0040);
-        }
-    }
+    (ok, failed)
 }
 
 pub fn restore_and_activate(h: HWND) {
